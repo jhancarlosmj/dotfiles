@@ -4,6 +4,7 @@ Run: python3 -I -m unittest discover -s claude/hooks/tests
 """
 
 import json
+import os
 import subprocess
 import tempfile
 import unittest
@@ -11,6 +12,18 @@ from pathlib import Path
 
 GATE = Path(__file__).resolve().parent.parent / "destructive-gate.sh"
 SCRATCH = "/private/tmp/claude-501/-Users-me/session/scratchpad"
+# The gate reads $TMPDIR, so every run gets one fixed here rather than the machine's.
+SYSTEM_TMP = None
+UNSET = object()
+
+
+def setUpModule():
+    global SYSTEM_TMP
+    SYSTEM_TMP = tempfile.mkdtemp(prefix="gate-tmpdir-")
+
+
+def tearDownModule():
+    subprocess.run(["rm", "-rf", SYSTEM_TMP], check=True)
 
 
 def human(text):
@@ -27,8 +40,15 @@ def tool_call(name, tool_input, result, cwd="/Users/me/project", call_id="t1"):
     ]
 
 
-def run_gate(command, said=(), cwd="/Users/me/project", tool="Bash", history=()):
-    """Return the deny reason, or None when the command is allowed."""
+def run_gate(command, said=(), cwd="/Users/me/project", tool="Bash", history=(), tmpdir=None):
+    """Return the deny reason, or None when the command is allowed.
+
+    tmpdir is the $TMPDIR the gate sees: SYSTEM_TMP by default, UNSET to drop it.
+    """
+    env = dict(os.environ)
+    env.pop("TMPDIR", None)
+    if tmpdir is not UNSET:
+        env["TMPDIR"] = tmpdir or SYSTEM_TMP
     with tempfile.TemporaryDirectory() as tmp:
         transcript = Path(tmp) / "t.jsonl"
         records = [human(t) for t in said] + list(history)
@@ -41,7 +61,7 @@ def run_gate(command, said=(), cwd="/Users/me/project", tool="Bash", history=())
         }
         proc = subprocess.run(
             ["bash", str(GATE)], input=json.dumps(payload),
-            capture_output=True, text=True, timeout=15, check=True,
+            capture_output=True, text=True, timeout=15, check=True, env=env,
         )
     if not proc.stdout.strip():
         return None
@@ -125,6 +145,62 @@ class DetectionTest(unittest.TestCase):
 
     def test_ignores_other_tools(self):
         self.assertAllowed("rm -rf ~", tool="Read")
+
+
+class SystemTmpTest(unittest.TestCase):
+    """A path strictly inside realpath($TMPDIR) is scratch; the folder itself is not."""
+
+    def setUp(self):
+        # macOS hands out /var/folders/.../T/, a symlink into /private/var.
+        self.tmp = SYSTEM_TMP + "/"
+        self.real = os.path.realpath(SYSTEM_TMP)
+        self.outside = tempfile.mkdtemp(prefix="gate-outside-")
+        self.addCleanup(subprocess.run, ["rm", "-rf", self.outside], check=True)
+
+    def test_allows_a_literal_path_inside_tmpdir(self):
+        self.assertIsNone(run_gate(f"rm -rf {self.tmp}x"))
+
+    def test_allows_the_resolved_form_of_tmpdir(self):
+        self.assertIsNone(run_gate(f"rm -rf {self.real}/x"))
+
+    def test_allows_tmpdir_variable(self):
+        self.assertIsNone(run_gate('rm -rf "$TMPDIR/x"'))
+        self.assertIsNone(run_gate('rm -rf "${TMPDIR}/x"'))
+        self.assertIsNone(run_gate('cd "$TMPDIR" && rm -rf x'))
+
+    def test_allows_tmpdir_with_a_default(self):
+        self.assertIsNone(run_gate('rm -rf "${TMPDIR:-/tmp}/x"'))
+
+    def test_blocks_tmpdir_itself(self):
+        self.assertIsNotNone(run_gate('rm -rf "$TMPDIR"'))
+        self.assertIsNotNone(run_gate("rm -rf $TMPDIR/"))
+        self.assertIsNotNone(run_gate(f"rm -rf {self.real}"))
+
+    def test_blocks_an_escape_from_tmpdir(self):
+        self.assertIsNotNone(run_gate('rm -rf "$TMPDIR/../x"'))
+
+    def test_blocks_a_symlink_in_tmpdir_that_points_outside(self):
+        link = Path(SYSTEM_TMP) / "link"
+        link.symlink_to(self.outside)
+        self.addCleanup(link.unlink)
+        self.assertIsNotNone(run_gate(f"rm -rf {link}/"))
+        self.assertIsNotNone(run_gate('rm -rf "$TMPDIR/link/x"'))
+
+    def test_blocks_a_file_in_home(self):
+        self.assertIsNotNone(run_gate("rm ~/.aws/credentials"))
+        self.assertIsNotNone(run_gate(f"rm {Path.home() / '.aws' / 'credentials'}"))
+        self.assertIsNotNone(run_gate(f'rm -f "$TMPDIR/x" {Path.home() / ".netrc"}'))
+
+    def test_blocks_tmpdir_paths_when_tmpdir_is_unset(self):
+        self.assertIsNotNone(run_gate('rm -rf "$TMPDIR/x"', tmpdir=UNSET))
+        self.assertIsNotNone(run_gate('rm -rf "${TMPDIR:-/tmp}/x"', tmpdir=UNSET))
+        self.assertIsNotNone(run_gate("rm -rf /tmp/x", tmpdir="/"))
+
+    def test_an_unknown_variable_with_a_default_stays_gated(self):
+        self.assertIsNotNone(run_gate('rm -rf "${UNSET:-$TMPDIR}/x"'))
+
+    def test_reason_names_tmpdir_as_exempt(self):
+        self.assertIn("$TMPDIR", run_gate("rm -rf ~/Movies/old"))
 
 
 class SessionCreatedTest(unittest.TestCase):

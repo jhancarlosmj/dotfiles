@@ -9,7 +9,9 @@
 # branch -D). ssh, bash -c and xargs payloads are read the same way.
 #
 # Session scratch is exempt: rm whose every target sits under a claude-*
-# temporary directory passes, because that space is disposable by design.
+# temporary directory, or strictly inside realpath($TMPDIR), passes, because
+# that space is disposable by design. $TMPDIR itself, a `..` out of it and a
+# symlink in it that points elsewhere are still gated.
 # So is `git branch -D` of a local branch checked out nowhere whose every
 # commit `git cherry` marks `-` against develop, main or master: its work is
 # already there, and a rebase merge leaves -D as the only way to remove it.
@@ -39,6 +41,10 @@ cwd = call.get("cwd") or os.getcwd()
 transcript = call.get("transcript_path", "")
 
 SCRATCH = re.compile(r"^(/private)?/tmp/claude-[^/]+/.+")
+# The system's temporary folder is disposable too: the reviewers, the retro and
+# the tests make their detached worktrees and probes there with mktemp, and the
+# operating system clears it. Only a path strictly inside it counts.
+SYSTEM_TMP = os.path.realpath(os.environ.get("TMPDIR") or "/nonexistent-tmpdir").rstrip("/")
 WRAPPERS = {"sudo", "command", "exec", "nohup", "time", "nice", "env"}
 SEPARATORS = {";", "&&", "||", "|", "&", "\n"}
 HEREDOC = re.compile(r"<<-?\s*(['\"]?)(\w+)\1[^\n]*\n.*?^\s*\2\s*$", re.S | re.M)
@@ -84,7 +90,8 @@ def in_scratch(path, here):
     if not path or "$" in path or "`" in path or path.startswith("~"):
         return False
     full = os.path.normpath(path if path.startswith("/") else os.path.join(here, path))
-    return bool(SCRATCH.match(full))
+    real = os.path.realpath(full)
+    return bool(SCRATCH.match(full)) or (len(SYSTEM_TMP) > 1 and real.startswith(SYSTEM_TMP + "/") and real != SYSTEM_TMP)
 
 
 def operands(args):
@@ -219,7 +226,7 @@ def already_merged(branches, repo):
 
 
 ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
-VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}|\$([A-Za-z_][A-Za-z0-9_]*)")
+VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
 def expand(tok, known):
@@ -229,7 +236,7 @@ def expand(tok, known):
 
 def walk(text, here):
     """Yield (segment, directory it runs in), with assignments and cd applied."""
-    known = {}
+    known = {"TMPDIR": os.environ["TMPDIR"]} if os.environ.get("TMPDIR") else {}
     for seg in segments(text):
         body = seg[1:] if seg[:1] == ["export"] else seg
         if body and all(ASSIGN.match(t) for t in body):
@@ -373,7 +380,7 @@ reason = (
     f"Blocked: this is {label}, and none of the last {WINDOW} human messages authorises a deletion. "
     "Show the count of what goes, a 2-3 item sample and how each was verified safe, then stop and ask "
     "for a reply that names the action (borra / elimina / delete / descarta). A bare 'sí' does not count. "
-    "Work in session scratch (/tmp/claude-*) is exempt."
+    "Work in session scratch (/tmp/claude-*) and in $TMPDIR is exempt."
 )
 print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny", "permissionDecisionReason": reason}}))
 PY
