@@ -31,6 +31,16 @@
             "timeout": 15
           }
         ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "$HOME/Developer/dotfiles/claude/hooks/attribution-gate.sh",
+            "timeout": 15
+          }
+        ]
       }
     ],
     "Stop": [
