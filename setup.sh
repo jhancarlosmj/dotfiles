@@ -986,6 +986,44 @@ if command -v claude &>/dev/null || [[ "${CLAUDE_CODE_INSTALLED:-}" == "true" ]]
       [[ -f "$style" ]] && symlink "$style" "$HOME/.claude/output-styles/$(basename "$style")"
     done
   fi
+  # Register the chrome-devtools MCP server in ~/.claude.json. --isolated gives
+  # each session its own temporary Chrome profile, so two sessions never fight
+  # over the shared one ("The browser is already running").
+  CLAUDE_JSON="$HOME/.claude.json"
+  if [[ -f "$CLAUDE_JSON" ]]; then
+    python3 -c "
+import json, pathlib
+p = pathlib.Path('$CLAUDE_JSON')
+cfg = json.loads(p.read_text()) if p.stat().st_size > 0 else {}
+cfg.setdefault('mcpServers', {})
+cfg['mcpServers']['chrome-devtools'] = {
+    'type': 'stdio',
+    'command': 'npx',
+    'args': ['-y', 'chrome-devtools-mcp@1.12.0', '--isolated'],
+    'env': {}
+}
+p.write_text(json.dumps(cfg, indent=2) + '\n')
+" 2>/dev/null && success "chrome-devtools MCP server registered in $CLAUDE_JSON" \
+      || warn "chrome-devtools MCP registration failed. Add it to $CLAUDE_JSON manually."
+  else
+    cat > "$CLAUDE_JSON" <<MCPEOF
+{
+  "mcpServers": {
+    "chrome-devtools": {
+      "type": "stdio",
+      "command": "npx",
+      "args": [
+        "-y",
+        "chrome-devtools-mcp@1.12.0",
+        "--isolated"
+      ],
+      "env": {}
+    }
+  }
+}
+MCPEOF
+    success "chrome-devtools MCP server registered (created $CLAUDE_JSON)"
+  fi
   success "Claude Code configured"
 fi
 
