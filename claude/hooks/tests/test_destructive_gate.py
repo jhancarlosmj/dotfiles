@@ -7,7 +7,9 @@ import json
 import os
 import subprocess
 import tempfile
+import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 
 GATE = Path(__file__).resolve().parent.parent / "destructive-gate.sh"
@@ -40,18 +42,28 @@ def tool_call(name, tool_input, result, cwd="/Users/me/project", call_id="t1"):
     ]
 
 
-def run_gate(command, said=(), cwd="/Users/me/project", tool="Bash", history=(), tmpdir=None):
+def stamp(when):
+    """A first transcript record carrying the session's start time, in epoch seconds."""
+    iso = datetime.fromtimestamp(when, timezone.utc).isoformat().replace("+00:00", "Z")
+    return {"type": "system", "timestamp": iso}
+
+
+def run_gate(command, said=(), cwd="/Users/me/project", tool="Bash", history=(), tmpdir=None,
+             home=None, start=None):
     """Return the deny reason, or None when the command is allowed.
 
     tmpdir is the $TMPDIR the gate sees: SYSTEM_TMP by default, UNSET to drop it.
+    home is its $HOME; start, in epoch seconds, stamps the transcript's first record.
     """
     env = dict(os.environ)
     env.pop("TMPDIR", None)
     if tmpdir is not UNSET:
         env["TMPDIR"] = tmpdir or SYSTEM_TMP
+    if home:
+        env["HOME"] = home
     with tempfile.TemporaryDirectory() as tmp:
         transcript = Path(tmp) / "t.jsonl"
-        records = [human(t) for t in said] + list(history)
+        records = ([stamp(start)] if start is not None else []) + [human(t) for t in said] + list(history)
         transcript.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
         payload = {
             "tool_name": tool,
@@ -230,6 +242,94 @@ class SessionCreatedTest(unittest.TestCase):
     def test_one_unknown_target_keeps_the_gate(self):
         history = tool_call("Bash", {"command": "echo x > a.txt"}, "")
         self.assertIsNotNone(run_gate("rm a.txt b.txt", history=history))
+
+    def test_cd_to_home_resolves_a_redirect_target(self):
+        with tempfile.TemporaryDirectory() as home:
+            for made, removed in [
+                ("cd ~/x && printf x > f", "rm ~/x/f"),
+                ("cd ~/bot && printf x > q/1.md", "rm ~/bot/q/1.md"),
+                ("cd ~ && printf x > f", f"rm {home}/f"),
+                ("cd /elsewhere && printf x > f", "rm /elsewhere/f"),
+            ]:
+                history = tool_call("Bash", {"command": made}, "")
+                self.assertIsNone(run_gate(removed, history=history, home=home), made)
+
+    def test_cd_to_another_users_home_stays_gated(self):
+        with tempfile.TemporaryDirectory() as home:
+            history = tool_call("Bash", {"command": "cd ~other/x && printf x > f"}, "")
+            self.assertIsNotNone(run_gate("rm ~other/x/f", history=history, home=home))
+            self.assertIsNotNone(run_gate("rm ~/x/f", history=history, home=home))
+
+
+class UntrackedFileTest(unittest.TestCase):
+    """An untracked, unignored file born after the transcript's first record is the session's own."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.repo = str(Path(self.tmp.name) / "repo")
+        self.git("init", "-q", "-b", "main", self.repo, cwd=self.tmp.name)
+        self.write(".gitignore", "*.log\n")
+        self.git("add", ".gitignore")
+        self.git("commit", "-q", "-m", "base")
+        self.write("old.sql", "x")
+        time.sleep(0.05)
+        self.start = time.time()
+        time.sleep(0.05)
+        # What `drizzle-kit generate` writes, plus a committed and an ignored file,
+        # all born after the session began.
+        self.write("migrations/0025_supervision_time.sql", "x")
+        self.write("migrations/meta/0025_snapshot.json", "{}")
+        self.write("tracked.sql", "x")
+        self.git("add", "tracked.sql")
+        self.git("commit", "-q", "-m", "tracked")
+        self.write("debug.log", "x")
+        self.write("probe/zz-probe.spec.ts", "x")
+        self.outside = Path(self.tmp.name) / "loose.txt"
+        self.outside.write_text("x")
+
+    def git(self, *args, cwd=None):
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+                       cwd=cwd or self.repo, check=True, capture_output=True)
+
+    def write(self, name, text):
+        path = Path(self.repo) / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text)
+
+    def gate(self, command, cwd=None, start=UNSET):
+        return run_gate(command, cwd=cwd or self.repo, start=self.start if start is UNSET else start)
+
+    def test_allows_generated_migration_files(self):
+        self.assertIsNone(self.gate(
+            "rm migrations/0025_supervision_time.sql migrations/meta/0025_snapshot.json"))
+
+    def test_allows_from_another_directory_and_by_absolute_path(self):
+        self.assertIsNone(self.gate("rm meta/0025_snapshot.json", cwd=self.repo + "/migrations"))
+        self.assertIsNone(self.gate(f"rm -f {self.repo}/probe/zz-probe.spec.ts", cwd="/"))
+        self.assertIsNone(self.gate(f"cd {self.repo}/migrations && rm 0025_supervision_time.sql", cwd="/"))
+
+    def test_blocks_a_committed_file(self):
+        self.assertIsNotNone(self.gate("rm tracked.sql"))
+        self.assertIsNotNone(self.gate("rm tracked.sql migrations/meta/0025_snapshot.json"))
+
+    def test_blocks_an_ignored_file(self):
+        self.assertIsNotNone(self.gate("rm debug.log"))
+
+    def test_blocks_an_untracked_file_older_than_the_session(self):
+        self.assertIsNotNone(self.gate("rm old.sql"))
+
+    def test_blocks_a_new_file_outside_a_repository(self):
+        self.assertIsNotNone(self.gate(f"rm {self.outside}"))
+
+    def test_blocks_an_untracked_directory(self):
+        self.assertIsNotNone(self.gate("rm -r migrations"))
+
+    def test_blocks_when_the_transcript_has_no_start_time(self):
+        self.assertIsNotNone(self.gate("rm migrations/meta/0025_snapshot.json", start=None))
+
+    def test_blocks_when_the_session_began_after_the_file(self):
+        self.assertIsNotNone(self.gate("rm migrations/meta/0025_snapshot.json", start=time.time() + 60))
 
 
 class MergedBranchTest(unittest.TestCase):

@@ -18,6 +18,10 @@
 # Anything the gate cannot resolve (a $variable, a ~user path) counts as
 # outside scratch, so the gate errs towards asking.
 #
+# Files the session made are its own too: a Write of a new file, a `> f`
+# redirect, a cp target, and an untracked, unignored file of a repository born
+# after the transcript's first record, which is what a generator it ran writes.
+#
 # The go word must name the deletion (borra, elimina, delete, remove, descarta,
 # discard, reset): a bare "sí" cannot tell which batch it approves. A later
 # veto ("no borres", "don't delete") cancels it. Before this gate the global
@@ -134,7 +138,7 @@ def classify(seg, remote, here):
 
     if prog in ("rm", "unlink", "rmdir"):
         targets = operands(args)
-        if not remote and targets and all(in_scratch(t, here) or resolve(t, here) in created() for t in targets):
+        if not remote and targets and all(in_scratch(t, here) or own(resolve(t, here)) for t in targets):
             return None
         shown = ", ".join(targets[:3]) + (" ..." if len(targets) > 3 else "")
         where = "on a remote host" if remote else "outside session scratch"
@@ -249,7 +253,7 @@ def walk(text, here):
         seg = strip_prefix([expand(t, known) for t in seg])
         if seg[:1] == ["cd"]:
             # Track `cd dir && rm x` so a relative target resolves where it runs.
-            target = seg[1] if len(seg) > 1 else "~"
+            target = home(seg[1] if len(seg) > 1 else "~")
             here = "~unknown" if (target.startswith("~") or "$" in target) else os.path.normpath(os.path.join(here, target))
             continue
         yield seg, here
@@ -263,10 +267,23 @@ def check(text, remote=False, here=None):
     return None
 
 
+def home(path):
+    """Expand `~` and `~/...` from $HOME; a ~user path stays as it is."""
+    if (path == "~" or path.startswith("~/")) and os.environ.get("HOME", "").startswith("/"):
+        return os.environ["HOME"].rstrip("/") + path[1:]
+    return path
+
+
 def resolve(path, here):
+    path = home(path or "")
     if not path or "$" in path or "`" in path or path.startswith("~") or here.startswith("~"):
         return None
     return os.path.normpath(path if path.startswith("/") else os.path.join(here, path))
+
+
+def own(path):
+    """True when the session made this file, by its own hand or through a tool it ran."""
+    return bool(path) and (path in created() or born_untracked(path))
 
 
 OUT_REDIRECT = re.compile(r"^(?:1?>|&>)(?!>)(.*)$")
@@ -319,6 +336,52 @@ def created():
     # `... > .pr-body.md && gh pr create ... && rm .pr-body.md`.
     _created |= made_by(command, cwd)
     return _created
+
+
+_started = False
+
+
+def started():
+    """Epoch seconds of the transcript's first timestamped record, or None."""
+    global _started
+    if _started is not False:
+        return _started
+    _started = None
+    from datetime import datetime
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                try:
+                    stamp = json.loads(line).get("timestamp")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(stamp, str) and stamp:
+                    _started = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+                    break
+    except (OSError, ValueError):
+        pass
+    return _started
+
+
+def born_untracked(path):
+    """True for an untracked, unignored file born after the session began.
+
+    Covers what a tool the session ran writes, such as the migration and
+    snapshot `drizzle-kit generate` leaves. A tracked or ignored file, one born
+    before the transcript's first record, a directory, and anything on a system
+    without a birth time stay gated.
+    """
+    start = started()
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return False
+    born = getattr(info, "st_birthtime", None)
+    if start is None or born is None or born <= start or not os.path.isfile(path):
+        return False
+    folder, name = os.path.split(path)
+    listed = git(folder, "--literal-pathspecs", "ls-files", "--others", "--exclude-standard", "-z", "--", name)
+    return listed is not None and name in listed.split("\0")
 
 
 def made_by(cmd, here):
