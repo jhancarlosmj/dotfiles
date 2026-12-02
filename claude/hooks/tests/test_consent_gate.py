@@ -70,6 +70,44 @@ class SessionTest(unittest.TestCase):
         self.assertIsNone(run_gate(command, said=["sí, haz los dos commits"]))
 
 
+class GhApiTest(unittest.TestCase):
+    """gh api graphql takes its query with -f; only a mutation is a write (#7)."""
+
+    def test_allows_a_graphql_query(self):
+        command = ("GH_PAGER=cat gh api graphql -f query='{repository(owner:\"o\",name:\"r\")"
+                   "{issue(number:167){parent{number title} labels(first:10){nodes{name}} milestone{title}}}}'")
+        self.assertIsNone(run_gate(command, said=["sí"]))
+
+    def test_allows_a_graphql_query_with_variables_piped_to_jq(self):
+        command = ("gh api graphql -F n=167 -f query='query($n:Int!){repository(owner:\"o\",name:\"r\")"
+                   "{issue(number:$n){title}}}' | jq .data")
+        self.assertIsNone(run_gate(command, said=["sí"]))
+
+    def test_allows_a_rest_read(self):
+        self.assertIsNone(run_gate("gh api repos/o/r/issues/167", said=["sí"]))
+
+    def test_blocks_a_graphql_mutation(self):
+        command = "gh api graphql -f query='mutation { addComment(input:{subjectId:\"X\", body:\"hi\"}) { clientMutationId } }'"
+        self.assertIn("GitHub API mutation", run_gate(command, said=["sí"]))
+
+    def test_blocks_a_rest_write(self):
+        self.assertIn("GitHub API mutation", run_gate("gh api repos/o/r/issues -X POST -f title=x", said=["sí"]))
+
+    def test_blocks_a_write_chained_after_a_graphql_query(self):
+        command = "gh api graphql -f query='{viewer{login}}' && gh api repos/o/r/issues -X POST -f title=x"
+        self.assertIsNotNone(run_gate(command, said=["sí"]))
+
+    def test_blocks_a_graphql_query_it_cannot_see(self):
+        for command in ("gh api graphql -F query=@q.graphql",
+                        "gh api graphql --input body.json",
+                        'gh api graphql -f query="$Q"',
+                        "gh api graphql -f query=$(cat q.graphql)",
+                        "gh api graphql -f query=mutation{x}",
+                        "gh api graphql -X PUT -f query='{viewer{login}}'"):
+            with self.subTest(command=command):
+                self.assertIsNotNone(run_gate(command, said=["sí"]))
+
+
 class BotTest(unittest.TestCase):
     """In an Orca bot run no user turn is Jhan Carlos's word, so nothing outward passes."""
 

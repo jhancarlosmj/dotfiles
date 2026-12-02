@@ -32,7 +32,7 @@ cwd = call.get("cwd") or os.getcwd()
 
 BASH_RULES = [
     (r"\bgh\s+(pr|issue)\s+(comment|review|edit|close|merge|create|reopen|lock|ready)\b", "a GitHub PR/issue write"),
-    (r"\bgh\s+api\b.*(-X\s*(POST|PATCH|PUT|DELETE)|--method[=\s]*(POST|PATCH|PUT|DELETE)|\s-[fF]\s|--field|--raw-field|--input)", "a GitHub API mutation"),
+    (GH_API_RULE := r"\bgh\s+api\b.*(-X\s*(POST|PATCH|PUT|DELETE)|--method[=\s]*(POST|PATCH|PUT|DELETE)|\s-[fF]\s|--field|--raw-field|--input)", "a GitHub API mutation"),
     (r"\bgh\s+(release|repo)\s+(create|edit|delete|archive|rename)\b", "a GitHub repo/release write"),
     (r"\bgit\s+(-C\s+\S+\s+)?push\b", "a git push"),
     # Orca's bot commands post as Jhan Carlos. Bots call the binary as
@@ -42,6 +42,29 @@ BASH_RULES = [
     (r"(?m)(^|[;&|(])\s*(orca\s+)?slack\s+(post|react)\b", "a Slack post or reaction as Jhan Carlos"),
     (r"\bcurl\b(?![^\n|;&]*(localhost|127\.0\.0\.1|192\.168\.|minipc))[^\n|;&]*(\s-X\s*(POST|PUT|PATCH|DELETE)|\s--request\s*(POST|PUT|PATCH|DELETE)|\s-d\s|\s--data|\s--json\b|\s-F\s|\s--form\b)", "an HTTP mutation to a remote host"),
 ]
+
+
+def graphql_read(command):
+    """True when every `gh api` in the command is a GraphQL query with no mutation (#7).
+
+    gh api graphql always takes its query with -f, so the rule above reads it as
+    a write. A query the gate cannot see (a file, stdin, a shell expansion) or a
+    forced method stays a write.
+    """
+    def quoted(m):
+        text = m.group(0)
+        if re.search(r"\bmutation\b", text, re.I):
+            return " mutation "
+        # Single quotes are literal; double quotes may expand to a mutation.
+        return " $ " if text.startswith('"') and re.search(r"[$`]", text) else " "
+    text = re.sub(r"'[^']*'|\"[^\"]*\"", quoted, command)
+    calls = [seg for seg in re.split(r"[;&|\n()]", text) if re.search(r"\bgh\s+api\b", seg)]
+    return bool(calls) and all(
+        re.search(r"\bgh\s+api\s+graphql\b", seg)
+        and not re.search(r"\bmutation\b|[$`]|=@|--input\b|\s-X|--method\b", seg, re.I)
+        for seg in calls
+    )
+
 
 MCP_LOCAL = re.compile(r"^mcp__(rag|ccd_[a-z_]+|scheduled-tasks|computer-use|Claude_Browser|claude-in-chrome|visualize|terminal|mcp-registry|Claude_Code_iOS_Simulator)__")
 MCP_LOCAL_TOOLS = re.compile(r"__(read_me|show_widget)$")
@@ -60,6 +83,8 @@ def classify():
         cmd = re.sub(r"'[^']*'|\"[^\"]*\"", " ", inp.get("command", "") or "")
         for pat, label in BASH_RULES:
             if re.search(pat, cmd, re.S):
+                if pat == GH_API_RULE and graphql_read(inp.get("command", "") or ""):
+                    continue
                 return label
         return None
     if not tool.startswith("mcp__"):
