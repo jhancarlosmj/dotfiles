@@ -71,21 +71,43 @@ class AgentShellTest(unittest.TestCase):
         self.assertEqual(out[1], "ls is /bin/ls")
         self.assertEqual(out[2:], ["=====", "nada-*.xyz"])
 
-    def test_undoes_every_command_replacing_alias_of_zshrc(self) -> None:
-        # The aliases of .zshrc that stand in for a standard command, and the
-        # hook's unalias line, name the same commands.
-        replacing = {"ls", "ll", "lt", "cat", "find", "rm", "top", "man", "diff", "du"}
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_a_function_may_take_the_name_of_an_alias(self) -> None:
+        # oh-my-zsh's git plugin aliases g, gg, gp and some 200 more, and zsh
+        # refuses `g(){ …; }` while g is an alias: 62 commands failed so (4 Dec).
+        run_hook(self.env_file)
+        script = (
+            "alias g=git gg='git gui citool'\n"
+            f"source {self.env_file}\n"
+            "g(){ echo ran \"$@\"; }; g show\n"
+        )
+        proc = subprocess.run(
+            ["zsh", "-f"], input=script, capture_output=True, text=True,
+            timeout=10, cwd=self.dir,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, "ran show\n")
+
+    @unittest.skipUnless(shutil.which("zsh"), "needs zsh")
+    def test_undoes_every_alias_of_zshrc(self) -> None:
+        # Every alias .zshrc itself defines is gone after the env file.
         aliased = set()
         for line in ZSHRC.read_text().splitlines():
             line = line.strip()
             if line.startswith("alias "):
                 aliased.add(line[len("alias "):].split("=", 1)[0])
-        self.assertTrue(replacing <= aliased, replacing - aliased)
-        unalias = next(
-            l for l in HOOK.read_text().splitlines() if "'unalias " in l
+        self.assertTrue({"ls", "rm", "find", "du"} <= aliased)
+        run_hook(self.env_file)
+        script = (
+            "".join(f"alias {name}=true\n" for name in sorted(aliased))
+            + f"source {self.env_file}\nalias\n"
         )
-        for name in replacing:
-            self.assertIn(f" {name} ", unalias + " ")
+        proc = subprocess.run(
+            ["zsh", "-f"], input=script, capture_output=True, text=True,
+            timeout=10, cwd=self.dir,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.stdout, "")
 
 
 if __name__ == "__main__":
