@@ -22,11 +22,28 @@ def replied_turn(text):
         {"type": "text", "text": text}]}}
 
 
+def tool_call():
+    return {"type": "assistant", "message": {"role": "assistant", "content": [
+        {"type": "tool_use", "id": "t1", "name": "Bash", "input": {"command": "ls"}}]}}
+
+
+def tool_result():
+    return {"type": "user", "toolUseResult": {"stdout": ""}, "message": {
+        "role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": "t1", "content": ""}]}}
+
+
+NOTIFICATION = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n</task-notification>"
+
+
 def run_gate(said, replied, before=()):
     """Return the block reason, or None when the reply goes out."""
+    return run_gate_on([*before, said_turn(said), replied_turn(replied)])
+
+
+def run_gate_on(records):
     with tempfile.TemporaryDirectory() as tmp:
         transcript = Path(tmp) / "t.jsonl"
-        records = [*before, said_turn(said), replied_turn(replied)]
         transcript.write_text("\n".join(json.dumps(r) for r in records), encoding="utf-8")
         payload = {"transcript_path": str(transcript)}
         out = subprocess.run(["bash", str(GATE)], input=json.dumps(payload),
@@ -60,6 +77,39 @@ class ReplyLengthGate(unittest.TestCase):
         bang = "<bash-input> gh api repos/x/y</bash-input>"
         long_turn = [said_turn("push"), replied_turn(LONG_REPLY)]
         self.assertIsNone(run_gate(bang, "Aplicado.", before=long_turn))
+
+    def test_narration_before_a_tool_call_is_not_the_reply(self):
+        # "Continua" started 87 tool calls, and the lines said between them
+        # were counted as the reply: 308 words for a short answer (3 Dec).
+        work = [said_turn("continua")]
+        for _ in range(10):
+            work += [replied_turn(" ".join(["paso"] * 20)), tool_call(), tool_result()]
+        self.assertIsNone(run_gate_on([*work, replied_turn("Hecho.")]))
+
+    def test_long_reply_after_a_tool_call_is_bounced(self):
+        work = [said_turn("continua"), replied_turn("Miro."), tool_call(), tool_result()]
+        self.assertIsNotNone(run_gate_on([*work, replied_turn(LONG_REPLY)]))
+
+    def test_reply_to_a_task_notification_answers_no_message(self):
+        # A reviewer ended hours after a 6-word message, and the report on it
+        # was bounced as the reply to that message (3 Dec).
+        records = [said_turn("lanza los agentes"), replied_turn("Lanzados."),
+                   said_turn(NOTIFICATION), replied_turn(LONG_REPLY)]
+        self.assertIsNone(run_gate_on(records))
+
+    def test_reply_to_a_queued_task_notification_answers_no_message(self):
+        queued = {"type": "attachment", "attachment": {
+            "type": "queued_command", "prompt": NOTIFICATION,
+            "origin": {"kind": "task-notification"}}}
+        records = [said_turn("lanza los agentes"), replied_turn("Lanzados."),
+                   queued, replied_turn(LONG_REPLY)]
+        self.assertIsNone(run_gate_on(records))
+
+    def test_message_after_a_task_notification_is_measured(self):
+        records = [said_turn("lanza los agentes"), said_turn(NOTIFICATION),
+                   replied_turn("Anotado."), said_turn("¿y ahora?"),
+                   replied_turn(LONG_REPLY)]
+        self.assertIsNotNone(run_gate_on(records))
 
 
 if __name__ == "__main__":

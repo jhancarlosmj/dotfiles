@@ -106,14 +106,35 @@ def human_turns(path):
     return out
 
 
-def last_turns(path):
-    """Return (last_human_text, assistant_prose_since_that_human).
+def _opens_turn(rec):
+    """A turn nobody typed: a task notification, as a user turn or queued."""
+    if rec.get("type") == "attachment":
+        return (rec.get("attachment") or {}).get("type") == "queued_command"
+    if rec.get("type") != "user" or rec.get("isSidechain") or rec.get("isMeta"):
+        return False
+    if "toolUseResult" in rec:
+        return False
+    c = (rec.get("message") or {}).get("content")
+    return not (isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_result" for b in c))
 
-    Assistant text is every text block emitted after the last human message,
-    joined, with fenced code blocks and markdown tables removed so a requested
-    command, snippet or table does not count as prose.
+
+def _calls_tool(rec):
+    c = (rec.get("message") or {}).get("content")
+    return isinstance(c, list) and any(isinstance(b, dict) and b.get("type") == "tool_use" for b in c)
+
+
+def last_turns(path):
+    """Return (last_human_text, the_reply_to_it).
+
+    The reply is the text after the turn's last tool call, with fenced code
+    blocks and markdown tables removed so a requested command, snippet or table
+    does not count as prose. Text before a tool call is narration, not the
+    reply. A turn a task notification opened answers no human message, so it
+    returns (None, ""): of 656 bounces up to 3 Dec, 462 were such turns, and
+    counting only the reply left 144 (4 Dec).
     """
     human = None
+    by_human = False
     assistant = []
     for rec in _records(path):
         queued = _queued_human(rec)
@@ -124,14 +145,24 @@ def last_turns(path):
             assistant = []
         elif queued:
             human = queued
+            by_human = True
             assistant = []
         elif _is_human(rec):
             human = COMMENT_RE.sub("", TAG_RE.sub("", _text(rec["message"]["content"]))).strip()
+            by_human = True
+            assistant = []
+        elif _opens_turn(rec):
+            by_human = False
             assistant = []
         elif rec.get("type") == "assistant" and not rec.get("isSidechain"):
-            t = _text((rec.get("message") or {}).get("content"))
-            if t:
-                assistant.append(t)
+            if _calls_tool(rec):
+                assistant = []
+            else:
+                t = _text((rec.get("message") or {}).get("content"))
+                if t:
+                    assistant.append(t)
+    if not by_human:
+        return None, ""
     prose = TABLE_RE.sub("", FENCE_RE.sub("", "\n".join(assistant)))
     return human, prose
 

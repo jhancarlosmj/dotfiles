@@ -4,7 +4,8 @@
 # When his latest message is under 30 words and did not ask for a written
 # artefact (explain, draft, list, report, plan, review...), a reply over 120
 # words of prose (code fences excluded) is bounced back once with a reason. The
-# rewrite then goes out. Brevity had been written into CLAUDE.md, the output
+# rewrite then goes out. The reply is the text after the turn's last tool call,
+# and a turn a task notification opened is not measured. Brevity had been written into CLAUDE.md, the output
 # style and a memory file and was still the most repeated complaint of 2026;
 # this is the first mechanical check of it.
 set -uo pipefail
