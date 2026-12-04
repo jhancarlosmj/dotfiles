@@ -12,6 +12,8 @@
 # temporary directory, or strictly inside realpath($TMPDIR), passes, because
 # that space is disposable by design. $TMPDIR itself, a `..` out of it and a
 # symlink in it that points elsewhere are still gated.
+# A folder the same command made there with `d=$(mktemp -d)` passes as `$d`
+# alone: `$d/x` stays gated, since it is `/x` should mktemp fail.
 # So is `git branch -D` of a local branch checked out nowhere whose every
 # commit `git cherry` marks `-` against develop, main or master: its work is
 # already there, and a rebase merge leaves -D as the only way to remove it.
@@ -91,7 +93,7 @@ def strip_prefix(seg):
 
 
 def in_scratch(path, here):
-    if not path or "$" in path or "`" in path or path.startswith("~"):
+    if not path or "$" in path or "`" in path or MADE in path or path.startswith("~"):
         return False
     full = os.path.normpath(path if path.startswith("/") else os.path.join(here, path))
     real = os.path.realpath(full)
@@ -138,9 +140,11 @@ def classify(seg, remote, here):
 
     if prog in ("rm", "unlink", "rmdir"):
         targets = operands(args)
-        if not remote and targets and all(in_scratch(t, here) or own(resolve(t, here)) for t in targets):
+        if not remote and targets and all(
+                made_in_scratch(t, here) or in_scratch(t, here) or own(resolve(t, here)) for t in targets):
             return None
         shown = ", ".join(targets[:3]) + (" ..." if len(targets) > 3 else "")
+        shown = shown.replace(MADE, "").replace(MADE_END, "")
         where = "on a remote host" if remote else "outside session scratch"
         return f"a delete {where} ({prog} {shown})"
     if prog == "find" and ("-delete" in args or any(
@@ -233,9 +237,59 @@ ASSIGN = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.S)
 VAR_REF = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-[^}]*)?\}|\$([A-Za-z_][A-Za-z0-9_]*)")
 
 
+# `d=$(mktemp -d)`, the whole segment and with nothing nested: the one
+# substitution whose value the gate can name without running it.
+SUBSTITUTION = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(?:\$\(([^()`]*)\)|`([^()`]*)`)$")
+# A value that stands for the path mktemp made. It passes only as the whole
+# target of an rm: with anything after it, it is a path under a variable that
+# is empty when mktemp fails, and `rm -rf $d/x` is then `rm -rf /x`.
+MADE, MADE_END = "\x1fmktemp:", "\x1e"
+
+
 def expand(tok, known):
     """Substitute variables assigned earlier in the same command; leave the rest."""
     return VAR_REF.sub(lambda m: known.get(m.group(1) or m.group(2), m.group(0)), tok)
+
+
+def mktemp_path(words, known, here):
+    """The path a mktemp call makes, its random part left as written, or None."""
+    if words[:1] != ["mktemp"]:
+        return None
+    tmp, base, template, i = known.get("TMPDIR"), None, None, 1
+    while i < len(words):
+        word = words[i]
+        if re.fullmatch(r"-[dqu]+|--directory|--quiet|--dry-run", word):
+            pass
+        elif word in ("-t", "-p") and i + 1 < len(words):
+            i += 1
+            if word == "-p":
+                base = words[i]
+            elif "/" in words[i]:
+                return None
+            else:
+                base = tmp
+        elif word == "--tmpdir":
+            base = tmp
+        elif word.startswith("--tmpdir="):
+            base = word[len("--tmpdir="):]
+        elif word.startswith("-") or template is not None:
+            return None
+        else:
+            template = word
+        i += 1
+    if template is None or (base is not None and "/" not in template):
+        base = base if base is not None else tmp
+        if not base:
+            return None
+        template = base.rstrip("/") + "/" + (template or "tmp.XXXXXXXX")
+    return resolve(expand(template, known), here)
+
+
+def made_in_scratch(target, here):
+    """True for `$d` alone, where the same command made d with mktemp in scratch."""
+    if not (target.startswith(MADE) and target.endswith(MADE_END) and target.count(MADE) == 1):
+        return False
+    return in_scratch(target[len(MADE):-len(MADE_END)], here)
 
 
 def walk(text, here):
@@ -243,6 +297,23 @@ def walk(text, here):
     known = {"TMPDIR": os.environ["TMPDIR"]} if os.environ.get("TMPDIR") else {}
     for seg in segments(text):
         body = seg[1:] if seg[:1] == ["export"] else seg
+        made = SUBSTITUTION.match(" ".join(body))
+        if made:
+            # `d=$(mktemp -d); …; rm -rf $d`: 199 commands were refused for
+            # removing the folder they had just made (4 Dec). Any other
+            # substitution leaves the variable unresolved, so it is gated.
+            inner = made.group(2) if made.group(2) is not None else made.group(3)
+            path = mktemp_path(inner.split(), known, here)
+            known[made.group(1)] = MADE + path + MADE_END if path else "$" + made.group(1)
+            continue
+        for t in body:
+            # `d=$(echo /Users/me)` is two words, so it is no plain assignment
+            # below; without this, $d kept the value of an earlier `d=…`.
+            if not ASSIGN.match(t):
+                break
+            name, value = ASSIGN.match(t).groups()
+            if "$(" in value or "`" in value:
+                known[name] = "$" + name
         if body and all(ASSIGN.match(t) for t in body):
             # `S=/tmp/claude-x/scratchpad; rm -rf $S/out` resolves S. A value
             # that itself holds an unknown $var stays unresolved, so it is gated.
@@ -254,7 +325,8 @@ def walk(text, here):
         if seg[:1] == ["cd"]:
             # Track `cd dir && rm x` so a relative target resolves where it runs.
             target = home(seg[1] if len(seg) > 1 else "~")
-            here = "~unknown" if (target.startswith("~") or "$" in target) else os.path.normpath(os.path.join(here, target))
+            unknown = target.startswith("~") or "$" in target or MADE in target
+            here = "~unknown" if unknown else os.path.normpath(os.path.join(here, target))
             continue
         yield seg, here
 
@@ -276,7 +348,7 @@ def home(path):
 
 def resolve(path, here):
     path = home(path or "")
-    if not path or "$" in path or "`" in path or path.startswith("~") or here.startswith("~"):
+    if not path or "$" in path or "`" in path or MADE in path or path.startswith("~") or here.startswith("~"):
         return None
     return os.path.normpath(path if path.startswith("/") else os.path.join(here, path))
 

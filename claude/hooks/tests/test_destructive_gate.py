@@ -405,5 +405,76 @@ class ApprovalTest(unittest.TestCase):
         self.assertIn("sample", reason)
 
 
+class MktempFolder(unittest.TestCase):
+    """A folder the same command made with mktemp is the session's to remove.
+
+    199 commands were refused up to 3 Dec for ending in `rm -rf $d` on a folder
+    their own `d=$(mktemp -d)` had made under $TMPDIR, which the gate exempts
+    but could not read through the variable.
+    """
+
+    def test_the_real_case_passes(self):
+        cmd = "cd /tmp && d=$(mktemp -d) && cd $d && git init -q a; git -C $d/a log | head -2; rm -rf $d"
+        self.assertIsNone(run_gate(cmd))
+
+    def test_each_way_of_writing_the_variable_passes(self):
+        for cmd in ('d=$(mktemp -d); rm -rf "$d"',
+                    'd="$(mktemp -d)" && rm -rf ${d}',
+                    "export W=$(mktemp -d) && rm -r $W",
+                    "d=`mktemp -d`; rm -rf $d",
+                    "d=$(mktemp -d -t probe); rm -rf $d",
+                    'tmp=$(mktemp -d "${TMPDIR:-/tmp}/review.XXXXXX"); rm -rf "$tmp"',
+                    'tmp=$(mktemp -d "$TMPDIR/review.XXXXXX"); rmdir "$tmp"',
+                    f"f=$(mktemp {SCRATCH}/out.XXXXXX); rm $f"):
+            self.assertIsNone(run_gate(cmd), cmd)
+
+    def test_a_template_outside_scratch_stays_gated(self):
+        for cmd in ("d=$(mktemp -d ~/probe.XXXXXX); rm -rf $d",
+                    "d=$(mktemp -d /Users/me/probe.XXXXXX); rm -rf $d",
+                    "d=$(mktemp -d probe.XXXXXX); rm -rf $d",
+                    "d=$(mktemp -d -p /Users/me); rm -rf $d",
+                    "d=$(mktemp -d --tmpdir=/Users/me); rm -rf $d",
+                    'd=$(mktemp -d "$ELSEWHERE/x.XXXXXX"); rm -rf $d'):
+            self.assertIsNotNone(run_gate(cmd), cmd)
+
+    def test_without_tmpdir_it_stays_gated(self):
+        self.assertIsNotNone(run_gate("d=$(mktemp -d); rm -rf $d", tmpdir=UNSET))
+        self.assertIsNotNone(run_gate("TMPDIR=/Users/me; d=$(mktemp -d); rm -rf $d"))
+
+    def test_a_path_under_the_variable_stays_gated(self):
+        # Were mktemp to fail, `$d/x` would be `/x`; `$d` alone would be nothing.
+        for cmd in ("d=$(mktemp -d); rm -rf $d/x",
+                    "d=$(mktemp -d); rm -rf $d/*",
+                    "d=$(mktemp -d); rm -rf $d/..",
+                    'd=$(mktemp -d); rm -rf "$d"x',
+                    "d=$(mktemp -d); cd $d && rm -rf x",
+                    "d=$(mktemp -d); find $d -delete"):
+            self.assertIsNotNone(run_gate(cmd), cmd)
+
+    def test_a_path_under_the_variable_stays_gated_from_scratch(self):
+        self.assertIsNotNone(run_gate("d=$(mktemp -d); rm -rf $d/x", cwd=SCRATCH))
+
+    def test_another_command_in_the_substitution_stays_gated(self):
+        for cmd in ("d=$(echo /Users/me/Documents); rm -rf $d",
+                    "d=$(mktemp -d)/..; rm -rf $d",
+                    "d=$(TMPDIR=/Users/me mktemp -d); rm -rf $d",
+                    "d=$(mktemp -d; echo /Users/me); rm -rf $d",
+                    "d=$(mktemp -d --frobnicate); rm -rf $d"):
+            self.assertIsNotNone(run_gate(cmd), cmd)
+
+    def test_a_later_assignment_replaces_the_folder(self):
+        self.assertIsNotNone(run_gate("d=$(mktemp -d); d=/Users/me/Documents; rm -rf $d"))
+        self.assertIsNotNone(run_gate("d=$(mktemp -d); d=$(echo /Users/me); rm -rf $d"))
+
+    def test_a_substitution_replaces_an_earlier_scratch_value(self):
+        # `d=$(echo` and `/Users/me)` are two words, so the second assignment
+        # was not read and $d kept the scratch path of the first (4 Dec).
+        cmd = f"d={SCRATCH}/a; d=$(echo /Users/me/Documents); rm -rf $d"
+        self.assertIsNotNone(run_gate(cmd))
+
+    def test_over_ssh_it_stays_gated(self):
+        self.assertIsNotNone(run_gate("ssh nas 'd=$(mktemp -d); rm -rf $d'"))
+
+
 if __name__ == "__main__":
     unittest.main()
