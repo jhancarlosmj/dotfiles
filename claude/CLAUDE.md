@@ -22,6 +22,8 @@ The instruction is the spec. Judgement goes in words, before acting, once; then 
 - **Dates.** Run `date`; verify relative dates and weekday maths.
 - **Language for chat.** Write every chat reply, and every clarifying question in any skill, in Castilian Spanish (español de España). Artefacts keep their own language: identifiers and commit messages stay in English (sections 4 and 5), and documents follow their project's language.
 - **Shell.** The Bash tool runs zsh with the standard commands (`ls`, `rm`, `find` are not eza, trash, fd) and `no_equals`, `no_nomatch` set by `claude/hooks/agent-shell.sh`. Reference: `claude/docs/shell-reference.md`. A script that edits a file asserts every match before it writes (`assert old in s`); or the edit goes through Edit, which refuses an `old_string` it cannot find.
+- **Temporary folders.** Make them under the session scratchpad or with `mktemp -d`, which makes them in `$TMPDIR`. The destructive gate lets `rm -rf "$d"` through only when the same command set `d=$(mktemp -d)`, and only for `$d` alone: `$d/x`, or a `$d` set in an earlier call, is refused. Remove those by the literal path, or leave them: the system clears `$TMPDIR`.
+- **Waiting.** Never `sleep N; <command>`: the harness refuses it. Wait for a condition with `until <check>; do sleep 2; done`, and for a command you started with `run_in_background`.
 
 ## 3. Knowledge: wiki → RAG → codebase
 
@@ -30,7 +32,7 @@ The wiki (`~/.wiki`) is long-term memory; memory files hold behaviour and pointe
 - Consult unprompted at the start of anything substantive, in that order, and cite the page. If the wiki doesn't cover it, say so.
 - Never say "I don't remember". Use `mcp__rag__search` (index) and `get_chunks` (full text), then `/recall` for grep over `~/.claude/projects/` transcripts.
 - Resuming work: search `~/.wiki/sessions/` and RAG for the prior summary first. Session notes there are auto-generated; never hand-write one.
-- Finishing substantial work: offer to write or update the wiki page, and call `mcp__rag__log_action` unasked after a commit, a multi-step task, an architectural decision, a non-obvious bug fix (with root cause) or a significant config change.
+- Finishing substantial work: offer to write or update the wiki page, and call `mcp__rag__log_action` unasked after a commit, a multi-step task, an architectural decision, a non-obvious bug fix (with root cause) or a significant config change. `log_action` takes its text in `description`, not `action`.
 
 ## 4. Code quality and security
 
