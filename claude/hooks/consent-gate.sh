@@ -66,7 +66,7 @@ def graphql_read(command):
     )
 
 
-MCP_LOCAL = re.compile(r"^mcp__(rag|ccd_[a-z_]+|scheduled-tasks|computer-use|Claude_Browser|claude-in-chrome|visualize|terminal|mcp-registry|Claude_Code_iOS_Simulator)__")
+MCP_LOCAL = re.compile(r"^mcp__(rag|ccd_[a-z_]+|scheduled-tasks|computer-use|Claude_Browser|claude-in-chrome|chrome-devtools|visualize|terminal|mcp-registry|Claude_Code_iOS_Simulator)__")
 MCP_LOCAL_TOOLS = re.compile(r"__(read_me|show_widget)$")
 AIRMAIL_OUTWARD = {
     "send_email", "reply_to_message", "forward_message", "quick_reply",

@@ -21,16 +21,16 @@ def human(text):
     return {"type": "user", "message": {"role": "user", "content": text}}
 
 
-def run_gate(command, said=(), cwd="/Users/me/project", transcript_dir=None):
-    """Return the deny reason, or None when the command is allowed."""
+def run_gate(command, said=(), cwd="/Users/me/project", transcript_dir=None, tool="Bash"):
+    """Return the deny reason, or None when the command or tool is allowed."""
     with tempfile.TemporaryDirectory() as tmp:
         folder = Path(tmp) / (transcript_dir or "session")
         folder.mkdir(parents=True)
         transcript = folder / "t.jsonl"
         transcript.write_text("\n".join(json.dumps(human(t)) for t in said), encoding="utf-8")
         payload = {
-            "tool_name": "Bash",
-            "tool_input": {"command": command},
+            "tool_name": tool,
+            "tool_input": {"command": command} if tool == "Bash" else {},
             "cwd": cwd,
             "transcript_path": str(transcript),
         }
@@ -54,6 +54,15 @@ class SessionTest(unittest.TestCase):
 
     def test_allows_a_read(self):
         self.assertIsNone(run_gate("gh issue view 5", said=["sí"]))
+
+    def test_allows_stopping_a_trace_in_the_local_browser(self):
+        # chrome-devtools drives a Chrome on this Mac: «stop» in a tool's name
+        # ends a local recording, it writes to no shared system.
+        for name in ("performance_stop_trace", "screencast_stop"):
+            self.assertIsNone(run_gate("", said=["sí"], tool=f"mcp__chrome-devtools__{name}"))
+
+    def test_blocks_a_shared_system_write_through_mcp_without_a_go(self):
+        self.assertIsNotNone(run_gate("", said=["sí"], tool="mcp__claude_ai_Gmail__send_message"))
 
     def test_blocks_a_bot_reply_without_a_go(self):
         self.assertIsNotNone(run_gate("orca bot reply --body x", said=["sí"]))
