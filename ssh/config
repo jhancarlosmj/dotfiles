@@ -7,7 +7,10 @@ Include ~/.colima/ssh_config
 
 # Defaults for all hosts
 Host *
-    AddKeysToAgent yes
+    # Keys stay out of ssh-agent: any process of this user that finds the
+    # agent's socket (lsof shows it, even inside a sandbox) could sign with
+    # them. UseKeychain still reads the passphrase, so nothing prompts.
+    AddKeysToAgent no
     UseKeychain yes
     IdentityFile ~/.ssh/id_rsa
     ServerAliveInterval 60

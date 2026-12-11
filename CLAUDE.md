@@ -99,12 +99,14 @@ The key is copied to `~/.ssh/id_rsa`, permissions set to 600, public key derived
 
 ```
 Host *
-    AddKeysToAgent yes
+    AddKeysToAgent no
     UseKeychain yes
     IdentityFile ~/.ssh/id_rsa
 ```
 
-`UseKeychain yes` tells the macOS SSH client to read/write the passphrase from the **login keychain**. `AddKeysToAgent yes` makes sure the key is loaded into `ssh-agent` on first use. Combined with the `ssh-add --apple-use-keychain` from step 12, the passphrase is stored once (on first unlock) and never asked again. Every `ssh`, `git push`, `git pull`, `rsync` over SSH after that is silent.
+`UseKeychain yes` tells the macOS SSH client to read/write the passphrase from the **login keychain**. Combined with the `ssh-add --apple-use-keychain` from step 12, the passphrase is stored once (on first unlock) and never asked again. Every `ssh`, `git push`, `git pull`, `rsync` over SSH after that is silent.
+
+`AddKeysToAgent no` keeps the key out of the login session's `ssh-agent`. Any process of this user that finds the agent's socket can sign with a key loaded there, and `lsof -U` shows the socket even from inside a Seatbelt sandbox, where `~/.ssh` is hidden. Step 12's `ssh-add` goes to an agent the setup script starts for itself, which ends with it.
 
 This is **per-machine, per-user**. The keychain entry doesn't travel; on a fresh laptop step 12 re-adds the key and macOS prompts once for the passphrase, then never again.
 
