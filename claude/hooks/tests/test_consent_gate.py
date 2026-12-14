@@ -92,6 +92,35 @@ class GhApiTest(unittest.TestCase):
                    "{issue(number:$n){title}}}' | jq .data")
         self.assertIsNone(run_gate(command, said=["sí"]))
 
+    def test_blocks_every_gh_write_outside_pr_and_issue(self):
+        # A label, secret, workflow run or gist write reached GitHub ungated (2026-12-14).
+        for command in (
+            "gh label create smoke -R o/r",
+            "gh label delete bug --yes",
+            "gh secret set TOKEN --body x",
+            "gh variable delete NAME",
+            "gh workflow run deploy.yml",
+            "gh run rerun 123",
+            "gh run cancel 123",
+            "gh gist create notes.md --public",
+            "gh release upload v1 app.zip",
+            "gh repo fork o/r",
+            "gh repo deploy-key add key.pub",
+            "gh issue transfer 5 o/other",
+            "gh issue pin 5",
+            "gh pr update-branch 7",
+            "gh project item-add 1 --owner o --url u",
+            "gh cache delete --all",
+            "gh ssh-key add key.pub",
+        ):
+            self.assertIsNotNone(run_gate(command, said=["sí"]), command)
+
+    def test_allows_gh_reads_outside_pr_and_issue(self):
+        for command in ("gh label list", "gh secret list", "gh run view 123 --log",
+                        "gh workflow list", "gh gist view abc", "gh release view v1",
+                        "gh repo view o/r", "gh run watch 123", "gh cache list"):
+            self.assertIsNone(run_gate(command, said=["sí"]), command)
+
     def test_allows_a_rest_read(self):
         self.assertIsNone(run_gate("gh api repos/o/r/issues/167", said=["sí"]))
 

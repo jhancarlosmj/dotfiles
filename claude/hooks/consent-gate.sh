@@ -31,9 +31,16 @@ transcript = call.get("transcript_path", "")
 cwd = call.get("cwd") or os.getcwd()
 
 BASH_RULES = [
-    (r"\bgh\s+(pr|issue)\s+(comment|review|edit|close|merge|create|reopen|lock|ready)\b", "a GitHub PR/issue write"),
+    (r"\bgh\s+(pr|issue)\s+(comment|review|edit|close|merge|create|reopen|lock|unlock|ready|transfer|pin|unpin|delete|develop|revert|update-branch)\b", "a GitHub PR/issue write"),
     (GH_API_RULE := r"\bgh\s+api\b.*(-X\s*(POST|PATCH|PUT|DELETE)|--method[=\s]*(POST|PATCH|PUT|DELETE)|\s-[fF]\s|--field|--raw-field|--input)", "a GitHub API mutation"),
-    (r"\bgh\s+(release|repo)\s+(create|edit|delete|archive|rename)\b", "a GitHub repo/release write"),
+    (r"\bgh\s+(release|repo)\s+(create|edit|delete|delete-asset|upload|archive|unarchive|rename|fork|sync|deploy-key|autolink)\b", "a GitHub repo/release write"),
+    # Every other gh group that writes to GitHub: labels, secrets, variables,
+    # Actions runs and workflows, gists, projects, caches and account keys.
+    (r"\bgh\s+(label\s+(create|edit|delete|clone)|(secret|variable)\s+(set|delete)"
+     r"|workflow\s+(run|enable|disable)|run\s+(rerun|cancel|delete)"
+     r"|gist\s+(create|edit|delete|rename)|cache\s+delete"
+     r"|project\s+(create|edit|delete|close|copy|link|unlink|mark-template|item-\w+|field-\w+)"
+     r"|(ssh-key|gpg-key)\s+(add|delete))\b", "a GitHub write"),
     (r"\bgit\s+(-C\s+\S+\s+)?push\b", "a git push"),
     # Orca's bot commands post as Jhan Carlos. Bots call the binary as
     # "${ORCA_CLI_COMMAND:-orca}", which the quote stripping below turns to a space.
