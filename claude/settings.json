@@ -142,7 +142,10 @@
   "permissions": {
     "deny": [
       "Read(~/.ssh/**)",
-      "Read(~/.aws/**)"
+      "Read(~/.aws/**)",
+      "Bash(*design/scripts/logo/generate.py*)",
+      "Bash(*design/scripts/icon/generate.py*)",
+      "Bash(*design/scripts/cip/generate.py*)"
     ]
   },
   "autoMode": {
