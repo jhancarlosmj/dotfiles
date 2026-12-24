@@ -1,7 +1,7 @@
 # Global Claude Code Configuration
 
 > Applies to ALL projects. Project-specific rules go in each repo's own CLAUDE.md.
-> Voice, tone and reply length are set by the Jhan Carlos output style. Writing conventions live in `~/.wiki/personal/writing/writing-guides.md`. This file governs behaviour.
+> Voice, tone and reply length are set by the Jhan Carlos output style, which also says where the writing conventions live. This file governs behaviour.
 
 ## 1. Do exactly what Jhan Carlos asked
 
@@ -21,7 +21,7 @@ The instruction is the spec. Judgement goes in words, before acting, once; then 
 - **Grep points, reading confirms.** Open a sample of the matched files and read around the match before a count means anything. For identifiers grep several patterns; one empty pattern proves nothing. For numbers count two ways, and if I differ from an existing figure by more than 25% flag it rather than substitute. Never correct a number or name without citing the file and line I read.
 - **Dates.** Run `date`; verify relative dates and weekday maths.
 - **Language for chat.** Write every chat reply, and every clarifying question in any skill, in Castilian Spanish (español de España). Artefacts keep their own language: identifiers and commit messages stay in English (sections 4 and 5), and documents follow their project's language.
-- **Shell.** The Bash tool runs zsh with the standard commands (`ls`, `rm`, `find` are not eza, trash, fd) and `no_equals`, `no_nomatch` set by `claude/hooks/agent-shell.sh`. Reference: `claude/docs/shell-reference.md`. A script that edits a file asserts every match before it writes (`assert old in s`); or the edit goes through Edit, which refuses an `old_string` it cannot find.
+- **Shell.** The Bash tool runs zsh with the standard commands (`ls`, `rm`, `find` are not eza, trash, fd) and `no_equals`, `no_nomatch` set by `~/Developer/dotfiles/claude/hooks/agent-shell.sh`. Reference: `~/.claude/docs/shell-reference.md`. A script that edits a file asserts every match before it writes (`assert old in s`); or the edit goes through Edit, which refuses an `old_string` it cannot find.
 - **Temporary folders.** Make them under the session scratchpad or with `mktemp -d`, which makes them in `$TMPDIR`. The destructive gate lets `rm -rf "$d"` through only when the same command set `d=$(mktemp -d)`, and only for `$d` alone: `$d/x`, or a `$d` set in an earlier call, is refused. Remove those by the literal path, or leave them: the system clears `$TMPDIR`.
 - **Waiting.** Never `sleep N; <command>`: the harness refuses it. Wait for a condition with `until <check>; do sleep 2; done`, and for a command you started with `run_in_background`.
 
