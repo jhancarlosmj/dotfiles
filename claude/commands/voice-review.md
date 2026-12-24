@@ -182,7 +182,7 @@ Behavior, color, organization, optimized, recognize, license, analyze, modeled, 
 
 ## Output — structured change log
 
-After editing, report under 500 words. Be specific so you can absorb the pattern and double-check the correctness work.
+After editing, report in the format below, with only what the author needs to learn the pattern and check the correctness edits.
 
 ```
 **Mode**: senior expertise | learning post
