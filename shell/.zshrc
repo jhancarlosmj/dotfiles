@@ -308,3 +308,6 @@ export VERCEL_TELEMETRY_DISABLED=1
 # Secrets (API keys, tokens — NOT committed to git)
 # ---------------------------------------------------------------------------
 [[ -f ~/.secrets.env ]] && source ~/.secrets.env
+
+# Unity CLI
+[[ -f "$HOME/.unity/env" ]] && source "$HOME/.unity/env"
