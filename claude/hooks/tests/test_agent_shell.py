@@ -64,6 +64,8 @@ class AgentShellTest(unittest.TestCase):
         proc = subprocess.run(
             ["zsh", "-f"], input=script, capture_output=True, text=True,
             timeout=10, cwd=self.dir,
+            # Claude Code puts its own rm first on PATH; the aliases are the subject here.
+            env={**os.environ, "PATH": "/usr/bin:/bin"},
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         out = proc.stdout.splitlines()

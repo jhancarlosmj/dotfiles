@@ -101,6 +101,18 @@
           }
         ]
       }
+    ],
+    "PostToolBatch": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 -I $HOME/Developer/dotfiles/claude/hooks/office_to_markdown.py",
+            "timeout": 90
+          }
+        ]
+      }
     ]
   },
   "enabledPlugins": {
@@ -146,6 +158,10 @@
       "Bash(*design/scripts/logo/generate.py*)",
       "Bash(*design/scripts/icon/generate.py*)",
       "Bash(*design/scripts/cip/generate.py*)"
+    ],
+    "allow": [
+      "Read(//var/folders/**/office-to-markdown-*/**)",
+      "Read(//private/var/folders/**/office-to-markdown-*/**)"
     ]
   },
   "autoMode": {
